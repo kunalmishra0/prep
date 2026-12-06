@@ -397,7 +397,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     try {
       const today = getTodayISO();
       const res = await fetch(`/api/calendar/today?date=${today}`, {
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(20000),
       });
       if (!res.ok) return;
       const data = await res.json();
