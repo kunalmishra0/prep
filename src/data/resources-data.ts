@@ -14,12 +14,64 @@ export const INITIAL_EXAM_DATES: ExamDateEntry[] = [
 
 export const INITIAL_ATS_WATCHLIST: ATSWatchTarget[] = [
   { company: "Composio", provider: "ashby", slug: "composio" },
+  { company: "Sarvam AI", provider: "ashby", slug: "sarvamai" },
+  { company: "Krutrim", provider: "ashby", slug: "krutrim" },
+  { company: "Smallcase", provider: "ashby", slug: "smallcase" },
   { company: "DevRev", provider: "greenhouse", slug: "devrev" },
   { company: "Postman", provider: "greenhouse", slug: "postman" },
-  { company: "BrowserStack", provider: "lever", slug: "browserstack" },
   { company: "Razorpay", provider: "greenhouse", slug: "razorpay" },
+  { company: "Freshworks", provider: "greenhouse", slug: "freshworks" },
+  { company: "Chargebee", provider: "greenhouse", slug: "chargebee" },
+  { company: "BrowserStack", provider: "lever", slug: "browserstack" },
   { company: "Groww", provider: "lever", slug: "groww" },
+  { company: "CRED", provider: "lever", slug: "cred" },
+  { company: "Zepto", provider: "lever", slug: "zepto" },
+  { company: "Meesho", provider: "lever", slug: "meesho" },
+  { company: "Darwinbox", provider: "greenhouse", slug: "darwinbox" },
 ];
+
+export const STARTUP_PORTAL_LINKS = [
+  {
+    name: "YC Work at a Startup",
+    note: "Engineering internships & early-stage startups",
+    url: "https://www.workatastartup.com/jobs?role=eng&jobType=intern",
+  },
+  {
+    name: "Wellfound (AngelList)",
+    note: "India & remote-friendly startup internships",
+    url: "https://wellfound.com/role/l/software-engineer/india",
+  },
+  {
+    name: "Instahyre",
+    note: "High-signal Indian tech & product startups",
+    url: "https://www.instahyre.com/search-jobs/",
+  },
+  {
+    name: "Cutshort",
+    note: "Indian startup SWE / AI roles",
+    url: "https://cutshort.io/jobs",
+  },
+  {
+    name: "Peerlist Jobs",
+    note: "Verified Indian tech teams & builders",
+    url: "https://peerlist.io/jobs",
+  },
+  {
+    name: "Internshala",
+    note: "Python / AI-ML / Backend India internships",
+    url: "https://internshala.com/internships/computer-science-internship/",
+  },
+  {
+    name: "Hirect",
+    note: "Direct founder chat for Indian startups",
+    url: "https://www.hirectapp.com/",
+  },
+  {
+    name: "Unstop",
+    note: "Hiring challenges & off-campus student tracks",
+    url: "https://unstop.com/internships",
+  },
+] as const;
 
 export const INITIAL_RESOURCES: ResourceItem[] = [
   // Tier S — Core Anchors
@@ -254,7 +306,7 @@ export const INITIAL_RESOURCES: ResourceItem[] = [
     tier: "B",
     track: "SWE",
     category: "Docker / DevOps",
-    why: "Use in Feb when containerizing QueryGuard.",
+    why: "Use selectively when containerizing QueryGuard.",
     status: "To Start",
   },
   {
@@ -296,7 +348,7 @@ export const INITIAL_RESOURCES: ResourceItem[] = [
     tier: "Pause",
     track: "DSA",
     category: "CP (Paused)",
-    why: "Paused until after Mar 5—high time sink, lower ROI than pattern DSA + QueryGuard right now.",
+    why: "Paused for now—high time sink, lower ROI than pattern DSA + QueryGuard.",
     status: "To Start",
   },
   {

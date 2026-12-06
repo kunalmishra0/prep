@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { ExternalLink, Plus, Search, Trash2 } from "lucide-react";
 import { usePrep } from "@/context/PrepContext";
 import { ResourceItem } from "@/types/prep";
+import { getResourceStatusClasses } from "@/lib/statusStyles";
 
 export default function ResourcesPage() {
   const { resources, addResource, updateResourceStatus, deleteResource } = usePrep();
@@ -53,10 +54,7 @@ export default function ResourcesPage() {
   return (
     <div className="space-y-6">
       <div className="border-b border-[var(--border)] pb-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Ranked Bookmarks &amp; Resources</h1>
-        <p className="text-sm text-[var(--text-muted)] mt-1">
-          Audited from both your browser bookmarks + higher-ROI free alternatives. Focus on Tier S &amp; A until March 5.
-        </p>
+        <h1 className="text-2xl font-semibold tracking-tight">Bookmarks &amp; Resources</h1>
       </div>
 
       {/* Filters */}
@@ -80,7 +78,7 @@ export default function ResourcesPage() {
           <option value="S">Tier S (Core Anchors)</option>
           <option value="A">Tier A (High ROI)</option>
           <option value="B">Tier B (Reference)</option>
-          <option value="Pause">Paused (Low ROI right now)</option>
+          <option value="Pause">Paused</option>
         </select>
         <select
           value={trackFilter}
@@ -110,12 +108,12 @@ export default function ResourcesPage() {
                 <span
                   className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                     res.tier === "S"
-                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
                       : res.tier === "A"
                         ? "bg-[var(--bg-muted)] text-[var(--text)]"
                         : res.tier === "B"
                           ? "border border-[var(--border)] text-[var(--text-muted)]"
-                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                   }`}
                 >
                   Tier {res.tier}
@@ -141,7 +139,9 @@ export default function ResourcesPage() {
                 onChange={(e) =>
                   updateResourceStatus(res.id, e.target.value as ResourceItem["status"])
                 }
-                className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px]"
+                className={`rounded border px-2 py-1 text-[11px] font-medium cursor-pointer ${getResourceStatusClasses(
+                  res.status
+                )}`}
               >
                 <option value="To Start">To Start</option>
                 <option value="In Progress">In Progress</option>

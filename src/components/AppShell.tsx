@@ -6,19 +6,22 @@ import { usePathname } from "next/navigation";
 import {
   Bookmark,
   Briefcase,
+  CalendarDays,
   CheckSquare,
   Code2,
-  Flame,
   Map,
   Moon,
+  Pause,
+  Play,
   Settings,
   Sun,
   Terminal,
 } from "lucide-react";
-import { usePrep } from "@/context/PrepContext";
+import { formatStopwatchDuration, usePrep } from "@/context/PrepContext";
 
 const NAV_ITEMS = [
   { href: "/", label: "Today", icon: CheckSquare },
+  { href: "/progress", label: "Progress", icon: CalendarDays },
   { href: "/dsa", label: "DSA Sheet", icon: Code2 },
   { href: "/python", label: "Python", icon: Terminal },
   { href: "/roadmap", label: "Roadmap", icon: Map },
@@ -29,7 +32,17 @@ const NAV_ITEMS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { theme, toggleTheme, dbConnected, streak } = usePrep();
+  const {
+    theme,
+    toggleTheme,
+    dbConnected,
+    stopwatch,
+    stopwatchElapsedMs,
+    startStopwatch,
+    pauseStopwatch,
+  } = usePrep();
+
+  const hasTimerActivity = stopwatch.running || stopwatchElapsedMs > 0;
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col md:flex-row">
@@ -74,13 +87,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="space-y-2 px-2">
-          <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1 font-medium">
-                <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                {streak}d streak
+          {/* Persistent Compact Stopwatch Dock */}
+          <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                Timer · {stopwatch.track}
               </span>
-              <span className="font-mono text-[10px] text-[var(--text-muted)]">Mar 5 goal</span>
+              <button
+                type="button"
+                onClick={stopwatch.running ? pauseStopwatch : startStopwatch}
+                aria-label={stopwatch.running ? "Pause timer" : "Start timer"}
+                className="rounded border border-[var(--border)] p-1 text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg-muted)] cursor-pointer"
+              >
+                {stopwatch.running ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              </button>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-sm font-semibold tabular-nums">
+                {formatStopwatchDuration(stopwatchElapsedMs)}
+              </span>
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  stopwatch.running
+                    ? "bg-emerald-600 dark:bg-emerald-400 animate-pulse"
+                    : hasTimerActivity
+                      ? "bg-amber-500"
+                      : "bg-zinc-400"
+                }`}
+              />
             </div>
           </div>
 
@@ -103,11 +137,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Header */}
       <header className="md:hidden sticky top-0 z-30 flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur px-4 py-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <span className="text-sm font-semibold">Prep HQ</span>
-          <span className="rounded border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-            {streak}d
-          </span>
+          {hasTimerActivity && (
+            <button
+              type="button"
+              onClick={stopwatch.running ? pauseStopwatch : startStopwatch}
+              className="inline-flex items-center gap-1 rounded border border-[var(--border)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums"
+            >
+              {stopwatch.running ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+              {formatStopwatchDuration(stopwatchElapsedMs)}
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <span
@@ -134,17 +175,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Bottom Nav */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--bg)] flex justify-around py-1.5 px-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--bg)] flex justify-between overflow-x-auto gap-1 py-1.5 px-2"
         aria-label="Mobile navigation"
       >
-        {NAV_ITEMS.slice(0, 6).map((item) => {
+        {NAV_ITEMS.map((item) => {
           const active = pathname === item.href;
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded text-[10px] ${
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded text-[10px] min-w-[48px] shrink-0 ${
                 active ? "text-[var(--text)] font-semibold" : "text-[var(--text-muted)]"
               }`}
             >

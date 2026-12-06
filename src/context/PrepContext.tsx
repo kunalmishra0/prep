@@ -1,6 +1,14 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ApplicationItem,
   ATSWatchTarget,
@@ -11,15 +19,28 @@ import {
   ItemStatus,
   JobFeedItem,
   ResourceItem,
+  StopwatchState,
   StudyLog,
 } from "@/types/prep";
 import { INITIAL_ATS_WATCHLIST, INITIAL_EXAM_DATES, INITIAL_RESOURCES } from "@/data/resources-data";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { addDaysISO, computeSM2, getTodayISO } from "@/lib/sm2";
+import { dedupeJobs } from "@/lib/jobEligibility";
 import { DayCapacity, generateMicroTasksForToday, getDayCapacity } from "@/lib/schedule";
 
-const LOCAL_CACHE_KEY = "prep_hq_cache_v2";
+const LOCAL_CACHE_KEY = "prep_hq_cache_v3";
 const THEME_KEY = "prep_hq_theme";
+const STOPWATCH_KEY = "prep_hq_stopwatch_v1";
+export const MIN_STOPWATCH_MS = 10 * 60 * 1000; // 10 minutes enforced minimum
+
+const DEFAULT_STOPWATCH: StopwatchState = {
+  accumulatedMs: 0,
+  segmentStartMs: null,
+  lastTickMs: null,
+  running: false,
+  track: "DSA",
+  note: "",
+};
 
 interface PrepContextValue {
   loaded: boolean;
@@ -41,7 +62,15 @@ interface PrepContextValue {
   calendarEvents: CalendarEventSummary[];
   calendarBusyMinutes: number;
   dayCapacity: DayCapacity;
-  streak: number;
+
+  // Persistent Stopwatch (pauses automatically on full reload; 10m min to save)
+  stopwatch: StopwatchState;
+  stopwatchElapsedMs: number;
+  startStopwatch: () => void;
+  pauseStopwatch: () => void;
+  resetStopwatch: () => void;
+  setStopwatchMeta: (patch: Partial<Pick<StopwatchState, "track" | "note">>) => void;
+  stopAndSaveStopwatch: () => Promise<{ saved: boolean; minutes?: number; error?: string }>;
 
   updateItemProgress: (
     itemId: string,
@@ -55,8 +84,6 @@ interface PrepContextValue {
   addCustomTask: (title: string, track: DailyTask["track"], estMinutes: number) => Promise<void>;
   deleteDailyTask: (taskId: string) => Promise<void>;
 
-  logSession: (track: string, minutes: number, note: string) => Promise<void>;
-
   addResource: (item: Omit<ResourceItem, "id" | "status" | "is_custom">) => Promise<void>;
   updateResourceStatus: (id: string, status: ResourceItem["status"]) => Promise<void>;
   deleteResource: (id: string) => Promise<void>;
@@ -66,6 +93,7 @@ interface PrepContextValue {
   deleteApplication: (id: string) => Promise<void>;
 
   syncJobs: () => Promise<{ total: number; error?: string }>;
+  ingestAlertText: (rawText: string, source?: string) => Promise<{ count: number; error?: string }>;
   refreshCalendar: () => Promise<void>;
   autoScheduleToday: () => Promise<{ scheduledCount: number; error?: string }>;
   updateAtsWatchlist: (list: ATSWatchTarget[]) => Promise<void>;
@@ -100,6 +128,45 @@ const DEFAULT_APPLICATIONS: ApplicationItem[] = [
   },
 ];
 
+function hydrateJobFeedItem(raw: JobFeedItem): JobFeedItem {
+  const tags = Array.isArray(raw.tags) ? raw.tags : [];
+  const loc = (raw.location || "").toLowerCase();
+  const workMode: JobFeedItem["workMode"] =
+    raw.workMode ||
+    (tags.includes("India") || /india|bengaluru|bangalore|hyderabad|pune|delhi|mumbai|noida/i.test(loc)
+      ? "India"
+      : "Global Remote");
+  const roleType: JobFeedItem["roleType"] =
+    raw.roleType ||
+    (tags.includes("Student / Grad 2028") ? "Student / Grad 2028" : "Internship");
+  const unpaid = typeof raw.unpaid === "boolean" ? raw.unpaid : tags.includes("Unpaid");
+  return { ...raw, workMode, roleType, unpaid };
+}
+
+function serializeJobFeedRow(item: JobFeedItem) {
+  return {
+    id: item.id,
+    title: item.title,
+    company: item.company,
+    location: item.location,
+    source: item.source,
+    url: item.url,
+    posted_at: item.posted_at,
+    summary: item.summary,
+    tags: item.tags,
+    fetched_at: new Date().toISOString(),
+  };
+}
+
+export function formatStopwatchDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
 export function PrepProvider({ children }: { children: React.ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -118,6 +185,11 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
   const [calendarEvents, setCalendarEvents] = useState<CalendarEventSummary[]>([]);
   const [calendarBusyMinutes, setCalendarBusyMinutes] = useState(0);
 
+  // Stopwatch state — initializes paused (folding elapsed up to lastTickMs if reload interrupted a run)
+  const [stopwatch, setStopwatch] = useState<StopwatchState>(DEFAULT_STOPWATCH);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+  const stopwatchInitializedRef = useRef(false);
+
   const dbConnected = isSupabaseConfigured();
 
   // Theme initialization
@@ -128,6 +200,157 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     setTheme(preferred);
     document.documentElement.classList.toggle("dark", preferred === "dark");
   }, []);
+
+  // Stopwatch initialization on mount / page refresh -> ALWAYS pause on full page load
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STOPWATCH_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StopwatchState>;
+        let acc = Math.max(0, Number(parsed.accumulatedMs || 0));
+        if (parsed.running && parsed.segmentStartMs) {
+          const endPoint = parsed.lastTickMs || parsed.segmentStartMs;
+          const delta = Math.max(0, Math.min(endPoint - parsed.segmentStartMs, 12 * 3600 * 1000));
+          acc += delta;
+        }
+        setStopwatch({
+          accumulatedMs: acc,
+          segmentStartMs: null,
+          lastTickMs: null,
+          running: false,
+          track: (parsed.track as DailyTask["track"]) || "DSA",
+          note: String(parsed.note || ""),
+        });
+      }
+    } catch {
+      // Ignore corrupt stopwatch state
+    }
+    stopwatchInitializedRef.current = true;
+  }, []);
+
+  // Persist stopwatch & tick every 1s while running
+  useEffect(() => {
+    if (!stopwatchInitializedRef.current) return;
+    try {
+      localStorage.setItem(STOPWATCH_KEY, JSON.stringify(stopwatch));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [stopwatch]);
+
+  useEffect(() => {
+    if (!stopwatch.running) return;
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setNowTickMs(t);
+      setStopwatch((prev) => (prev.running ? { ...prev, lastTickMs: t } : prev));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [stopwatch.running]);
+
+  const stopwatchElapsedMs = useMemo(() => {
+    if (!stopwatch.running || stopwatch.segmentStartMs === null) {
+      return stopwatch.accumulatedMs;
+    }
+    return stopwatch.accumulatedMs + Math.max(0, nowTickMs - stopwatch.segmentStartMs);
+  }, [stopwatch, nowTickMs]);
+
+  const startStopwatch = useCallback(() => {
+    const t = Date.now();
+    setNowTickMs(t);
+    setStopwatch((prev) =>
+      prev.running
+        ? prev
+        : {
+            ...prev,
+            running: true,
+            segmentStartMs: t,
+            lastTickMs: t,
+          }
+    );
+  }, []);
+
+  const pauseStopwatch = useCallback(() => {
+    const t = Date.now();
+    setNowTickMs(t);
+    setStopwatch((prev) => {
+      if (!prev.running) return prev;
+      const delta = prev.segmentStartMs ? Math.max(0, t - prev.segmentStartMs) : 0;
+      return {
+        ...prev,
+        accumulatedMs: prev.accumulatedMs + delta,
+        segmentStartMs: null,
+        lastTickMs: null,
+        running: false,
+      };
+    });
+  }, []);
+
+  const resetStopwatch = useCallback(() => {
+    setStopwatch((prev) => ({
+      ...prev,
+      accumulatedMs: 0,
+      segmentStartMs: null,
+      lastTickMs: null,
+      running: false,
+      note: "",
+    }));
+  }, []);
+
+  const setStopwatchMeta = useCallback(
+    (patch: Partial<Pick<StopwatchState, "track" | "note">>) => {
+      setStopwatch((prev) => ({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  const stopAndSaveStopwatch = useCallback(async () => {
+    const t = Date.now();
+    const totalMs =
+      stopwatch.running && stopwatch.segmentStartMs
+        ? stopwatch.accumulatedMs + Math.max(0, t - stopwatch.segmentStartMs)
+        : stopwatch.accumulatedMs;
+
+    if (totalMs < MIN_STOPWATCH_MS) {
+      return {
+        saved: false,
+        error: "Run the stopwatch for at least 10:00 before logging a session.",
+      };
+    }
+
+    const minutes = Math.max(10, Math.round(totalMs / 60000));
+    const entry: StudyLog = {
+      id: `log_${t}`,
+      date: getTodayISO(),
+      track: stopwatch.track,
+      minutes,
+      note: stopwatch.note.trim() || `${stopwatch.track} timed focus session`,
+      created_at: new Date(t).toISOString(),
+    };
+
+    setStudyLogs((prev) => [entry, ...prev]);
+    setStopwatch({
+      accumulatedMs: 0,
+      segmentStartMs: null,
+      lastTickMs: null,
+      running: false,
+      track: stopwatch.track,
+      note: "",
+    });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      await supabase.from("study_logs").insert({
+        id: entry.id,
+        date: entry.date,
+        track: entry.track,
+        minutes: entry.minutes,
+        note: entry.note,
+      });
+    }
+
+    return { saved: true, minutes };
+  }, [stopwatch]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -207,8 +430,8 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
             supabase.from("daily_tasks").select("*").gte("scheduled_date", addDaysISO(today, -1)),
             supabase.from("resources").select("*"),
             supabase.from("applications").select("*").order("updated_at", { ascending: false }),
-            supabase.from("study_logs").select("*").order("created_at", { ascending: false }).limit(60),
-            supabase.from("job_feed_cache").select("*").order("fetched_at", { ascending: false }).limit(80),
+            supabase.from("study_logs").select("*").order("created_at", { ascending: false }).limit(365),
+            supabase.from("job_feed_cache").select("*").order("fetched_at", { ascending: false }).limit(120),
             supabase.from("user_settings").select("*").eq("id", "default").maybeSingle(),
           ]);
 
@@ -223,7 +446,6 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           if (rRes.data && rRes.data.length > 0) {
             setResources(rRes.data as ResourceItem[]);
           } else {
-            // Seed initial ranked bookmarks once
             await supabase.from("resources").upsert(INITIAL_RESOURCES);
             setResources(INITIAL_RESOURCES);
           }
@@ -236,7 +458,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           }
 
           setStudyLogs((sRes.data || []) as StudyLog[]);
-          setJobFeed((jRes.data || []) as JobFeedItem[]);
+          setJobFeed(((jRes.data || []) as JobFeedItem[]).map(hydrateJobFeedItem));
 
           if (cfgRes.data) {
             if (Array.isArray(cfgRes.data.exam_dates) && cfgRes.data.exam_dates.length > 0) {
@@ -266,7 +488,6 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
             setDailyTasks(existingDaily);
           }
         } catch {
-          // Fallback to localStorage if query fails
           if (localData.progressMap) setProgressMap(localData.progressMap as Record<string, ItemProgress>);
           if (localData.dailyTasks) setDailyTasks(localData.dailyTasks as DailyTask[]);
         }
@@ -279,7 +500,9 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
         if (localData.resources) setResources(localData.resources as ResourceItem[]);
         if (localData.applications) setApplications(localData.applications as ApplicationItem[]);
         if (localData.studyLogs) setStudyLogs(localData.studyLogs as StudyLog[]);
-        if (localData.jobFeed) setJobFeed(localData.jobFeed as JobFeedItem[]);
+        if (localData.jobFeed) {
+          setJobFeed(((localData.jobFeed as JobFeedItem[]) || []).map(hydrateJobFeedItem));
+        }
         setExamDates(storedExams);
         if (localData.atsWatchlist) setAtsWatchlist(localData.atsWatchlist as ATSWatchTarget[]);
 
@@ -287,7 +510,10 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
         if (todaysTasks.length === 0) {
           const cap = getDayCapacity(storedExams, 0, today);
           const generated = generateMicroTasksForToday(pMap, [], cap, today);
-          setDailyTasks([...storedDaily.filter((t) => t.scheduled_date >= addDaysISO(today, -1)), ...generated]);
+          setDailyTasks([
+            ...storedDaily.filter((t) => t.scheduled_date >= addDaysISO(today, -1)),
+            ...generated,
+          ]);
         } else {
           setDailyTasks(storedDaily);
         }
@@ -310,29 +536,13 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     [examDates, calendarBusyMinutes]
   );
 
-  const streak = useMemo(() => {
-    const days = [...new Set(studyLogs.map((l) => l.date))].sort().reverse();
-    if (days.length === 0) return 0;
-    const today = getTodayISO();
-    const yesterday = addDaysISO(today, -1);
-    if (days[0] !== today && days[0] !== yesterday) return 0;
-
-    let count = 1;
-    for (let i = 1; i < days.length; i++) {
-      const expectedPrev = addDaysISO(days[i - 1], -1);
-      if (days[i] === expectedPrev) count++;
-      else break;
-    }
-    return count;
-  }, [studyLogs]);
-
   const updateItemProgress = useCallback(
     async (
       itemId: string,
       kind: "dsa" | "python" | "roadmap",
       patch: Partial<ItemProgress>
     ) => {
-      let nextRecord: ItemProgress;
+      const nowISO = new Date().toISOString();
       setProgressMap((prev) => {
         const current: ItemProgress = prev[itemId] || {
           item_id: itemId,
@@ -344,14 +554,16 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           easiness_factor: 2.5,
           next_review_at: null,
           last_reviewed_at: null,
+          updated_at: nowISO,
         };
-        nextRecord = { ...current, ...patch, item_id: itemId, kind };
-        return { ...prev, [itemId]: nextRecord };
+        return {
+          ...prev,
+          [itemId]: { ...current, ...patch, item_id: itemId, kind, updated_at: nowISO },
+        };
       });
 
       const supabase = getSupabaseClient();
       if (supabase) {
-        // Reconstruct cleanly outside updater
         const current = progressMap[itemId] || {
           item_id: itemId,
           kind,
@@ -368,7 +580,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           ...patch,
           item_id: itemId,
           kind,
-          updated_at: new Date().toISOString(),
+          updated_at: nowISO,
         });
       }
     },
@@ -409,7 +621,6 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
         await supabase.from("daily_tasks").update({ done: nextDone }).eq("id", taskId);
       }
 
-      // If task links to an item and was checked off, mark item done & schedule first SM-2 review if unset
       if (nextDone && target.linked_item_id) {
         const kind = target.linked_item_id.startsWith("dsa-")
           ? "dsa"
@@ -495,21 +706,6 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     const supabase = getSupabaseClient();
     if (supabase) {
       await supabase.from("daily_tasks").delete().eq("id", taskId);
-    }
-  }, []);
-
-  const logSession = useCallback(async (track: string, minutes: number, note: string) => {
-    const entry: StudyLog = {
-      id: `log_${Date.now()}`,
-      date: getTodayISO(),
-      track,
-      minutes,
-      note,
-    };
-    setStudyLogs((prev) => [entry, ...prev]);
-    const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.from("study_logs").insert(entry);
     }
   }, []);
 
@@ -600,20 +796,52 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { total: 0, error: data.error || "Sync failed" };
       }
-      const items = (data.items || []) as JobFeedItem[];
-      setJobFeed(items);
+      const synced = ((data.items || []) as JobFeedItem[]).map(hydrateJobFeedItem);
+      const existingEmailAlerts = jobFeed.filter(
+        (j) => j.source.startsWith("Gmail") || j.source === "Email Alert Paste"
+      );
+      const merged = dedupeJobs([...existingEmailAlerts, ...synced]);
+      setJobFeed(merged);
 
       const supabase = getSupabaseClient();
-      if (supabase && items.length > 0) {
-        await supabase.from("job_feed_cache").upsert(items);
+      if (supabase && synced.length > 0) {
+        await supabase
+          .from("job_feed_cache")
+          .upsert(synced.map(serializeJobFeedRow), { onConflict: "id" });
       }
-      return { total: items.length };
+      return { total: merged.length };
     } catch (e) {
       return { total: 0, error: e instanceof Error ? e.message : "Network error" };
     } finally {
       setSyncing(false);
     }
-  }, [atsWatchlist]);
+  }, [atsWatchlist, jobFeed]);
+
+  const ingestAlertText = useCallback(async (rawText: string, source = "Email Alert Paste") => {
+    try {
+      const res = await fetch("/api/jobs/parse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rawText, source }),
+      });
+      const data = await res.json();
+      if (!res.ok) return { count: 0, error: data.error || "Parse failed" };
+
+      const parsed = ((data.items || []) as JobFeedItem[]).map(hydrateJobFeedItem);
+      if (parsed.length > 0) {
+        setJobFeed((prev) => dedupeJobs([...parsed, ...prev]));
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          await supabase
+            .from("job_feed_cache")
+            .upsert(parsed.map(serializeJobFeedRow), { onConflict: "id" });
+        }
+      }
+      return { count: parsed.length };
+    } catch (e) {
+      return { count: 0, error: e instanceof Error ? e.message : "Parse failed" };
+    }
+  }, []);
 
   const autoScheduleToday = useCallback(async () => {
     const today = getTodayISO();
@@ -717,7 +945,13 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     calendarEvents,
     calendarBusyMinutes,
     dayCapacity,
-    streak,
+    stopwatch,
+    stopwatchElapsedMs,
+    startStopwatch,
+    pauseStopwatch,
+    resetStopwatch,
+    setStopwatchMeta,
+    stopAndSaveStopwatch,
     updateItemProgress,
     gradeSM2,
     toggleDailyTask,
@@ -725,7 +959,6 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     pullNextTask,
     addCustomTask,
     deleteDailyTask,
-    logSession,
     addResource,
     updateResourceStatus,
     deleteResource,
@@ -733,6 +966,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     updateApplicationStatus,
     deleteApplication,
     syncJobs,
+    ingestAlertText,
     refreshCalendar,
     autoScheduleToday,
     updateAtsWatchlist,

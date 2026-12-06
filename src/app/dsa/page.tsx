@@ -6,6 +6,8 @@ import { usePrep } from "@/context/PrepContext";
 import { DSA_PATTERNS, DSA_PROBLEMS, PYTHON_OA_CHEATSHEET } from "@/data/dsa-sheet";
 import { ItemStatus } from "@/types/prep";
 import { SM2Grader, SM2StatusPill } from "@/components/SM2Badge";
+import { ProgressRing } from "@/components/ProgressRing";
+import { getDifficultyBadgeClasses, getItemStatusSelectClasses } from "@/lib/statusStyles";
 import { getTodayISO, isDueForReview } from "@/lib/sm2";
 
 export default function DSAPage() {
@@ -42,23 +44,21 @@ export default function DSAPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-[var(--border)] pb-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">DSA Sheet (Python)</h1>
-          <p className="text-sm text-[var(--text-muted)] mt-1">
-            {DSA_PROBLEMS.length} high-ROI problems synthesized from NeetCode, Interview Master 100, Striver A2Z &amp; Sean Prashad.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-xs">
-            {solvedCount} / {DSA_PROBLEMS.length} solved
-          </span>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--border)] pb-4">
+        <h1 className="text-2xl font-semibold tracking-tight">DSA Sheet (Python)</h1>
+        <div className="flex items-center gap-4">
+          <ProgressRing
+            value={solvedCount}
+            max={DSA_PROBLEMS.length}
+            label="Solved"
+            tone="sage"
+          />
           <button
             type="button"
             onClick={() => setShowCheatSheet((v) => !v)}
-            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+            className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
           >
-            {showCheatSheet ? "Hide Python OA Sheet" : "Python OA Cheat Sheet"}
+            {showCheatSheet ? "Hide OA Sheet" : "Python OA Sheet"}
           </button>
         </div>
       </div>
@@ -66,7 +66,7 @@ export default function DSAPage() {
       {/* Collapsible Python OA Survival Cheat Sheet */}
       {showCheatSheet && (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3">
-          <h2 className="text-sm font-semibold">5 Python OA Survival Habits</h2>
+          <h2 className="text-sm font-semibold">Python OA Survival Habits</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {PYTHON_OA_CHEATSHEET.map((item) => (
               <div key={item.title} className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 space-y-1.5">
@@ -110,10 +110,10 @@ export default function DSAPage() {
           onChange={(e) => setPhaseFilter(e.target.value)}
           className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
         >
-          <option value="all">All Phases</option>
-          <option value="Dec">Dec (Exam Baseline)</option>
-          <option value="Jan">Jan (Startup Wave)</option>
-          <option value="Feb">Feb (Full PPO)</option>
+          <option value="all">All Stages</option>
+          <option value="Dec">Core Baseline</option>
+          <option value="Jan">Medium Core</option>
+          <option value="Feb">Advanced</option>
         </select>
         <select
           value={statusFilter}
@@ -151,8 +151,11 @@ export default function DSAPage() {
 
                 return (
                   <React.Fragment key={prob.id}>
-                    <tr className="hover:bg-[var(--bg-subtle)]/70 transition-colors">
-                      <td className="py-2.5 px-3">
+                    <tr
+                      onClick={() => setExpandedId(expanded ? null : prob.id)}
+                      className="hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer"
+                    >
+                      <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
                         <select
                           value={status}
                           onChange={(e) =>
@@ -160,20 +163,18 @@ export default function DSAPage() {
                               status: e.target.value as ItemStatus,
                             })
                           }
-                          className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11px]"
+                          className={`rounded border px-1.5 py-1 text-[11px] font-medium cursor-pointer ${getItemStatusSelectClasses(
+                            status
+                          )}`}
                         >
                           <option value="todo">Todo</option>
-                          <option value="in_progress">Doing</option>
+                          <option value="in_progress">In Progress</option>
                           <option value="revisit">Revisit</option>
                           <option value="done">Done</option>
                         </select>
                       </td>
                       <td className="py-2.5 px-3">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedId(expanded ? null : prob.id)}
-                          className="flex items-center gap-1.5 font-medium text-left hover:underline cursor-pointer"
-                        >
+                        <div className="flex items-center gap-1.5 font-medium">
                           {expanded ? (
                             <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />
                           ) : (
@@ -182,25 +183,21 @@ export default function DSAPage() {
                           <span className={status === "done" ? "line-through text-[var(--text-muted)]" : ""}>
                             {prob.title}
                           </span>
-                        </button>
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text-muted)] hidden sm:table-cell">
                         {prob.pattern}
                       </td>
                       <td className="py-2.5 px-3">
                         <span
-                          className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                            prob.difficulty === "Easy"
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : prob.difficulty === "Medium"
-                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                : "bg-red-500/15 text-red-700 dark:text-red-300"
-                          }`}
+                          className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-medium ${getDifficultyBadgeClasses(
+                            prob.difficulty
+                          )}`}
                         >
                           {prob.difficulty}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-2.5">
                           <a
                             href={prob.leetcodeUrl}
@@ -244,9 +241,6 @@ export default function DSAPage() {
                                   {s}
                                 </span>
                               ))}
-                              <span className="rounded border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                                {prob.phase}
-                              </span>
                             </div>
                           </div>
 
@@ -259,7 +253,7 @@ export default function DSAPage() {
 
                           <div>
                             <label className="block text-[11px] text-[var(--text-muted)] mb-1">
-                              Personal Notes / Identification Trigger (saved to DB)
+                              Personal Notes / Identification Trigger
                             </label>
                             <textarea
                               rows={2}

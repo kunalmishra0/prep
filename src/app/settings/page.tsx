@@ -51,66 +51,66 @@ export default function SettingsPage() {
     <div className="space-y-8">
       <div className="border-b border-[var(--border)] pb-4">
         <h1 className="text-2xl font-semibold tracking-tight">Settings &amp; Integrations</h1>
-        <p className="text-sm text-[var(--text-muted)] mt-1">
-          Configure Supabase cloud sync, Google Calendar Service Account, ATS startup watchlist, and backups.
-        </p>
       </div>
 
       {/* Integration Status */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Supabase Database</h2>
             <span
               className={`rounded px-2 py-0.5 font-mono text-[11px] ${
                 dbConnected
-                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                  : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
               }`}
             >
               {dbConnected ? "Connected" : "Local Mode"}
             </span>
           </div>
           <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-            Run <code className="font-mono">supabase/schema.sql</code> in your Supabase SQL Editor, then set{" "}
-            <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-            <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in Vercel Environment Variables.
+            Uses <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
+            <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.
           </p>
         </div>
 
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Google Calendar (Option B)</h2>
+            <h2 className="text-sm font-semibold">Google Calendar</h2>
             <span
               className={`rounded px-2 py-0.5 font-mono text-[11px] ${
                 calendarConfigured
-                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                  : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
               }`}
             >
               {calendarConfigured ? "Connected" : "Not Configured"}
             </span>
           </div>
           <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-            Create a Google Cloud Service Account, share your primary + extra calendars (Exams, Holidays, Tasks) with its email, and set{" "}
-            <code className="font-mono">GOOGLE_SERVICE_ACCOUNT_EMAIL</code>,{" "}
-            <code className="font-mono">GOOGLE_PRIVATE_KEY</code>,{" "}
-            <code className="font-mono">GOOGLE_CALENDAR_ID</code>, and comma-separated{" "}
-            <code className="font-mono">GOOGLE_READ_CALENDAR_IDS</code>.
+            Reads <code className="font-mono">GOOGLE_CALENDAR_ID</code> +{" "}
+            <code className="font-mono">GOOGLE_READ_CALENDAR_IDS</code> via Service Account.
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Gmail Alert Webhook</h2>
+            <span className="rounded px-2 py-0.5 font-mono text-[11px] border border-[var(--border)] text-[var(--text-muted)]">
+              POST /api/jobs/ingest
+            </span>
+          </div>
+          <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+            Set <code className="font-mono">JOB_INGEST_SECRET</code> in <code className="font-mono">.env.local</code> &amp; Vercel and copy the Apps Script from Applications → Portals &amp; Gmail.
           </p>
         </div>
       </div>
 
       {/* Startup ATS Watchlist */}
       <section className="rounded-lg border border-[var(--border)] p-4 space-y-3">
-        <div>
-          <h2 className="text-sm font-semibold">Startup ATS Watchlist (Used by Weekly Job Sync)</h2>
-          <p className="text-xs text-[var(--text-muted)]">
-            Directly queries public Greenhouse, Lever &amp; Ashby career JSON endpoints with zero anti-bot blocks.
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold">Startup ATS Watchlist</h2>
 
-        <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-md">
+        <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-md max-h-72 overflow-y-auto">
           {atsWatchlist.map((t, i) => (
             <div key={`${t.provider}-${t.slug}-${i}`} className="flex items-center justify-between px-3 py-2 text-xs">
               <div>
@@ -151,7 +151,7 @@ export default function SettingsPage() {
             type="text"
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
-            placeholder="Board slug (e.g., sarvam)"
+            placeholder="Board slug (e.g., sarvamai)"
             className="flex-1 min-w-[140px] rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-mono"
           />
           <button
@@ -165,7 +165,7 @@ export default function SettingsPage() {
 
       {/* Exam Dates Preview */}
       <section className="rounded-lg border border-[var(--border)] p-4 space-y-2.5">
-        <h2 className="text-sm font-semibold">5th Semester Exam Calendar (Auto-Throttles Daily Tasks)</h2>
+        <h2 className="text-sm font-semibold">5th Semester Exam Calendar</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           {examDates.map((ex) => (
             <div key={ex.date} className="rounded border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-xs">

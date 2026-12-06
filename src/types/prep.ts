@@ -14,17 +14,24 @@ export interface DSAProblem {
   phase: "Dec" | "Jan" | "Feb";
 }
 
+export type PythonLevel = "Foundation" | "Intermediate" | "Production";
+
 export interface PythonExercise {
   id: string;
   title: string;
-  topic: string;
-  level: "Core" | "Intermediate" | "Production";
+  module: string;
+  level: PythonLevel;
+  order: number;
   platform: string;
   url: string;
-  referenceUrl: string;
+  referenceUrl?: string;
+  altTitle?: string;
+  altUrl?: string;
   estMinutes: number;
-  goal: string;
-  phase: "Dec" | "Jan" | "Feb";
+  summary: string;
+  customPrompt?: string;
+  acceptanceChecks?: string[];
+  prerequisites?: string[];
 }
 
 export type RoadmapPillar =
@@ -38,14 +45,17 @@ export type RoadmapPillar =
 export interface RoadmapTopic {
   id: string;
   pillar: RoadmapPillar;
+  module: string;
+  order: number;
   title: string;
   summary: string;
   resourceTitle: string;
   resourceUrl: string;
-  secondaryTitle?: string;
-  secondaryUrl?: string;
+  altResourceTitle?: string;
+  altResourceUrl?: string;
   estMinutes: number;
-  phase: "Dec" | "Jan" | "Feb";
+  prerequisites?: string[];
+  stage: "foundation" | "core" | "advanced";
 }
 
 export interface ItemProgress {
@@ -58,6 +68,7 @@ export interface ItemProgress {
   easiness_factor: number;
   next_review_at: string | null;
   last_reviewed_at: string | null;
+  updated_at?: string | null;
 }
 
 export interface DailyTask {
@@ -103,6 +114,16 @@ export interface StudyLog {
   track: string;
   minutes: number;
   note: string;
+  created_at?: string;
+}
+
+export interface StopwatchState {
+  accumulatedMs: number;
+  segmentStartMs: number | null;
+  lastTickMs: number | null;
+  running: boolean;
+  track: DailyTask["track"];
+  note: string;
 }
 
 export interface JobFeedItem {
@@ -115,6 +136,9 @@ export interface JobFeedItem {
   posted_at: string;
   summary: string;
   tags: string[];
+  workMode?: "India" | "Global Remote";
+  roleType?: "Internship" | "Student / Grad 2028";
+  unpaid?: boolean;
 }
 
 export interface ExamDateEntry {
