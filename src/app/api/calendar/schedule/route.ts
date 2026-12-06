@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { google } from "googleapis";
+import { fetchEventsAcrossCalendars, getGoogleCalendarContext } from "@/lib/googleCalendar";
 
 interface TaskInput {
   id: string;
@@ -11,13 +11,13 @@ interface TaskInput {
 
 export async function POST(request: Request) {
   try {
-    const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-    if (!email || !privateKey) {
+    const ctx = await getGoogleCalendarContext();
+    if (!ctx) {
       return NextResponse.json(
         {
           configured: false,
-          error: "Set GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, and GOOGLE_CALENDAR_ID to enable auto-scheduling.",
+          error:
+            "Set GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, and GOOGLE_CALENDAR_ID to enable auto-scheduling.",
         },
         { status: 400 }
       );
@@ -33,36 +33,26 @@ export async function POST(request: Request) {
       body.date ||
       new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
-    const auth = new google.auth.GoogleAuth({
-      credentials: { client_email: email, private_key: privateKey },
-      scopes: ["https://www.googleapis.com/auth/calendar"],
-    });
-
-    const calendar = google.calendar({ version: "v3", auth });
-    const calendarId = process.env.GOOGLE_CALENDAR_ID || "primary";
-
     const dayStart = new Date(`${istDate}T08:00:00+05:30`);
     const dayEnd = new Date(`${istDate}T23:00:00+05:30`);
 
-    const existingRes = await calendar.events.list({
-      calendarId,
-      timeMin: dayStart.toISOString(),
-      timeMax: dayEnd.toISOString(),
-      singleEvents: true,
-      orderBy: "startTime",
-    });
+    // Check busy blocks across ALL shared calendars (Exams, Holidays, Tasks, Primary)
+    const { events } = await fetchEventsAcrossCalendars(
+      ctx.calendar,
+      ctx.readCalendarIds,
+      dayStart.toISOString(),
+      dayEnd.toISOString()
+    );
 
-    const busyIntervals = (existingRes.data.items || [])
-      .filter((ev) => ev.start?.dateTime && ev.end?.dateTime && ev.transparency !== "transparent")
+    const busyIntervals = events
+      .filter((ev) => !ev.allDay)
       .map((ev) => ({
-        start: new Date(ev.start!.dateTime!).getTime(),
-        end: new Date(ev.end!.dateTime!).getTime(),
+        start: new Date(ev.start).getTime(),
+        end: new Date(ev.end).getTime(),
       }))
       .sort((a, b) => a.start - b.start);
 
-    // Start searching from max(now + 10 mins, 8am IST)
     let cursor = Math.max(dayStart.getTime(), Date.now() + 10 * 60 * 1000);
-    // Round cursor up to next 15-min mark
     cursor = Math.ceil(cursor / (15 * 60 * 1000)) * (15 * 60 * 1000);
 
     const scheduled: Array<{ taskId: string; eventId: string; start: string; end: string }> = [];
@@ -70,7 +60,6 @@ export async function POST(request: Request) {
     for (const task of tasks) {
       const durationMs = Math.max(15, task.est_minutes) * 60 * 1000;
 
-      // Find earliest free slot before 23:00 IST
       let placed = false;
       while (cursor + durationMs <= dayEnd.getTime()) {
         const slotEnd = cursor + durationMs;
@@ -87,8 +76,8 @@ export async function POST(request: Request) {
       const startISO = new Date(cursor).toISOString();
       const endISO = new Date(cursor + durationMs).toISOString();
 
-      const created = await calendar.events.insert({
-        calendarId,
+      const created = await ctx.calendar.events.insert({
+        calendarId: ctx.writeCalendarId,
         requestBody: {
           summary: `[Prep HQ · ${task.track}] ${task.title}`,
           description: task.linked_url

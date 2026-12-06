@@ -92,10 +92,11 @@ export default function SettingsPage() {
             </span>
           </div>
           <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-            Create a Google Cloud Service Account, share your Google Calendar with its email (Make changes to events), and set{" "}
+            Create a Google Cloud Service Account, share your primary + extra calendars (Exams, Holidays, Tasks) with its email, and set{" "}
             <code className="font-mono">GOOGLE_SERVICE_ACCOUNT_EMAIL</code>,{" "}
-            <code className="font-mono">GOOGLE_PRIVATE_KEY</code> &amp;{" "}
-            <code className="font-mono">GOOGLE_CALENDAR_ID</code>.
+            <code className="font-mono">GOOGLE_PRIVATE_KEY</code>,{" "}
+            <code className="font-mono">GOOGLE_CALENDAR_ID</code>, and comma-separated{" "}
+            <code className="font-mono">GOOGLE_READ_CALENDAR_IDS</code>.
           </p>
         </div>
       </div>

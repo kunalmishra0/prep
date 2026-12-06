@@ -26,7 +26,8 @@ npm run dev
 4. Set these env vars in `.env.local` / Vercel:
    - `GOOGLE_SERVICE_ACCOUNT_EMAIL` (`client_email` from JSON)
    - `GOOGLE_PRIVATE_KEY` (`private_key` from JSON)
-   - `GOOGLE_CALENDAR_ID` (your Gmail address, e.g., `kunalmw7960@gmail.com`)
+   - `GOOGLE_CALENDAR_ID` (your primary Gmail address, e.g., `kunalmw7960@gmail.com`)
+   - `GOOGLE_READ_CALENDAR_IDS` (optional comma-separated Calendar IDs for your extra calendars like Holidays, Regular Tasks, College Exams—just share each one with the service account email with *See all event details*)
 
 ## 4. Deploy to Vercel (3 minutes)
 
