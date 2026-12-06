@@ -18,7 +18,7 @@ interface CompletedActivity {
 }
 
 export default function ProgressPage() {
-  const { studyLogs, progressMap } = usePrep();
+  const { loaded, studyLogs, progressMap } = usePrep();
   const todayISO = getTodayISO();
 
   const [viewDate, setViewDate] = useState<Date>(() => {
@@ -125,6 +125,15 @@ export default function ProgressPage() {
 
   function shiftMonth(delta: number) {
     setViewDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
+  }
+
+  if (!loaded) {
+    return (
+      <div className="space-y-4 animate-pulse">
+        <div className="h-8 w-56 rounded bg-[var(--bg-muted)]" />
+        <div className="h-80 rounded-lg bg-[var(--bg-muted)]" />
+      </div>
+    );
   }
 
   return (

@@ -396,7 +396,9 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
   const refreshCalendar = useCallback(async () => {
     try {
       const today = getTodayISO();
-      const res = await fetch(`/api/calendar/today?date=${today}`);
+      const res = await fetch(`/api/calendar/today?date=${today}`, {
+        signal: AbortSignal.timeout(8000),
+      });
       if (!res.ok) return;
       const data = await res.json();
       setCalendarConfigured(Boolean(data.configured));
@@ -460,9 +462,11 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           setStudyLogs((sRes.data || []) as StudyLog[]);
           setJobFeed(((jRes.data || []) as JobFeedItem[]).map(hydrateJobFeedItem));
 
+          let resolvedExams = INITIAL_EXAM_DATES;
           if (cfgRes.data) {
             if (Array.isArray(cfgRes.data.exam_dates) && cfgRes.data.exam_dates.length > 0) {
-              setExamDates(cfgRes.data.exam_dates as ExamDateEntry[]);
+              resolvedExams = cfgRes.data.exam_dates as ExamDateEntry[];
+              setExamDates(resolvedExams);
             }
             if (Array.isArray(cfgRes.data.ats_watch_list) && cfgRes.data.ats_watch_list.length > 0) {
               setAtsWatchlist(cfgRes.data.ats_watch_list as ATSWatchTarget[]);
@@ -478,7 +482,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           const existingDaily = (dRes.data || []) as DailyTask[];
           const todaysTasks = existingDaily.filter((t) => t.scheduled_date === today);
           if (todaysTasks.length === 0) {
-            const cap = getDayCapacity(INITIAL_EXAM_DATES, 0, today);
+            const cap = getDayCapacity(resolvedExams, 0, today);
             const generated = generateMicroTasksForToday(pMap, [], cap, today);
             if (generated.length > 0) {
               await supabase.from("daily_tasks").upsert(generated);

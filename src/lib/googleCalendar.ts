@@ -29,12 +29,12 @@ export async function getGoogleCalendarContext(): Promise<GoogleCalendarContext 
 
   // Also include any calendars already subscribed in the service account's calendarList
   try {
-    const listRes = await calendar.calendarList.list();
+    const listRes = await calendar.calendarList.list({}, { timeout: 5000 });
     for (const entry of listRes.data.items || []) {
       if (entry.id) idSet.add(entry.id);
     }
   } catch {
-    // Non-fatal if calendarList isn't populated
+    // Non-fatal if calendarList isn't populated or times out
   }
 
   return {
@@ -52,13 +52,16 @@ export async function fetchEventsAcrossCalendars(
 ): Promise<{ events: CalendarEventSummary[]; busyMinutes: number }> {
   const settled = await Promise.allSettled(
     calendarIds.map(async (calId) => {
-      const res = await calendar.events.list({
-        calendarId: calId,
-        timeMin,
-        timeMax,
-        singleEvents: true,
-        orderBy: "startTime",
-      });
+      const res = await calendar.events.list(
+        {
+          calendarId: calId,
+          timeMin,
+          timeMax,
+          singleEvents: true,
+          orderBy: "startTime",
+        },
+        { timeout: 5000 }
+      );
       return { calId, calName: res.data.summary || calId, items: res.data.items || [] };
     })
   );
