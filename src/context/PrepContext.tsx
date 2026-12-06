@@ -26,7 +26,12 @@ import { INITIAL_ATS_WATCHLIST, INITIAL_EXAM_DATES, INITIAL_RESOURCES } from "@/
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { addDaysISO, computeSM2, getTodayISO } from "@/lib/sm2";
 import { dedupeJobs } from "@/lib/jobEligibility";
-import { DayCapacity, generateMicroTasksForToday, getDayCapacity } from "@/lib/schedule";
+import {
+  DayCapacity,
+  generateMicroTasksForToday,
+  getDayCapacity,
+  isValidCurriculumItem,
+} from "@/lib/schedule";
 
 const LOCAL_CACHE_KEY = "prep_hq_cache_v3";
 const THEME_KEY = "prep_hq_theme";
@@ -46,6 +51,7 @@ interface PrepContextValue {
   loaded: boolean;
   dbConnected: boolean;
   syncing: boolean;
+  verifyingJobs: boolean;
   theme: "light" | "dark";
   toggleTheme: () => void;
 
@@ -81,6 +87,7 @@ interface PrepContextValue {
   toggleDailyTask: (taskId: string) => Promise<void>;
   deferDailyTask: (taskId: string) => Promise<void>;
   pullNextTask: () => Promise<void>;
+  regenerateTodaysPlan: () => Promise<void>;
   addCustomTask: (title: string, track: DailyTask["track"], estMinutes: number) => Promise<void>;
   deleteDailyTask: (taskId: string) => Promise<void>;
 
@@ -92,8 +99,10 @@ interface PrepContextValue {
   updateApplicationStatus: (id: string, status: ApplicationItem["status"]) => Promise<void>;
   deleteApplication: (id: string) => Promise<void>;
 
-  syncJobs: () => Promise<{ total: number; error?: string }>;
-  ingestAlertText: (rawText: string, source?: string) => Promise<{ count: number; error?: string }>;
+  syncJobs: () => Promise<{ total: number; droppedExpired?: number; error?: string }>;
+  verifyJobFeed: () => Promise<{ alive: number; removed: number; error?: string }>;
+  dismissJobFeedItem: (item: JobFeedItem) => Promise<void>;
+  ingestAlertText: (rawText: string, source?: string) => Promise<{ count: number; droppedExpired?: number; error?: string }>;
   refreshCalendar: () => Promise<void>;
   autoScheduleToday: () => Promise<{ scheduledCount: number; error?: string }>;
   updateAtsWatchlist: (list: ATSWatchTarget[]) => Promise<void>;
@@ -128,6 +137,11 @@ const DEFAULT_APPLICATIONS: ApplicationItem[] = [
   },
 ];
 
+function getJobDismissKey(item: Pick<JobFeedItem, "id" | "url">): string {
+  const cleanUrl = (item.url || "").split("?")[0].trim().toLowerCase();
+  return cleanUrl || item.id;
+}
+
 function hydrateJobFeedItem(raw: JobFeedItem): JobFeedItem {
   const tags = Array.isArray(raw.tags) ? raw.tags : [];
   const loc = (raw.location || "").toLowerCase();
@@ -140,10 +154,14 @@ function hydrateJobFeedItem(raw: JobFeedItem): JobFeedItem {
     raw.roleType ||
     (tags.includes("Student / Grad 2028") ? "Student / Grad 2028" : "Internship");
   const unpaid = typeof raw.unpaid === "boolean" ? raw.unpaid : tags.includes("Unpaid");
-  return { ...raw, workMode, roleType, unpaid };
+  const linkStatus: JobFeedItem["linkStatus"] =
+    raw.linkStatus || (tags.includes("Unverified (Auth)") ? "unverified_auth" : "verified");
+  return { ...raw, workMode, roleType, unpaid, linkStatus };
 }
 
 function serializeJobFeedRow(item: JobFeedItem) {
+  const cleanTags = (item.tags || []).filter((t) => t !== "Unverified (Auth)");
+  if (item.linkStatus === "unverified_auth") cleanTags.push("Unverified (Auth)");
   return {
     id: item.id,
     title: item.title,
@@ -153,9 +171,17 @@ function serializeJobFeedRow(item: JobFeedItem) {
     url: item.url,
     posted_at: item.posted_at,
     summary: item.summary,
-    tags: item.tags,
+    tags: cleanTags,
     fetched_at: new Date().toISOString(),
   };
+}
+
+function sortJobsVerifiedFirst(items: JobFeedItem[]): JobFeedItem[] {
+  return [...items].sort((a, b) => {
+    const ar = a.linkStatus === "unverified_auth" ? 1 : 0;
+    const br = b.linkStatus === "unverified_auth" ? 1 : 0;
+    return ar - br;
+  });
 }
 
 export function formatStopwatchDuration(ms: number): string {
@@ -170,6 +196,7 @@ export function formatStopwatchDuration(ms: number): string {
 export function PrepProvider({ children }: { children: React.ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [verifyingJobs, setVerifyingJobs] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
 
   const [progressMap, setProgressMap] = useState<Record<string, ItemProgress>>({});
@@ -180,6 +207,8 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
   const [jobFeed, setJobFeed] = useState<JobFeedItem[]>([]);
   const [examDates, setExamDates] = useState<ExamDateEntry[]>(INITIAL_EXAM_DATES);
   const [atsWatchlist, setAtsWatchlist] = useState<ATSWatchTarget[]>(INITIAL_ATS_WATCHLIST);
+  const [dismissedResources, setDismissedResources] = useState<string[]>([]);
+  const [dismissedJobs, setDismissedJobs] = useState<string[]>([]);
 
   const [calendarConfigured, setCalendarConfigured] = useState(false);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEventSummary[]>([]);
@@ -376,6 +405,8 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           jobFeed,
           examDates,
           atsWatchlist,
+          dismissedResources,
+          dismissedJobs,
         })
       );
     } catch {
@@ -391,6 +422,8 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     jobFeed,
     examDates,
     atsWatchlist,
+    dismissedResources,
+    dismissedJobs,
   ]);
 
   const refreshCalendar = useCallback(async () => {
@@ -445,12 +478,62 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           }
           setProgressMap(pMap);
 
-          if (rRes.data && rRes.data.length > 0) {
-            setResources(rRes.data as ResourceItem[]);
+          let resolvedExams = INITIAL_EXAM_DATES;
+          let dismissedResList: string[] = Array.isArray(localData.dismissedResources)
+            ? (localData.dismissedResources as string[])
+            : [];
+          let dismissedJobList: string[] = Array.isArray(localData.dismissedJobs)
+            ? (localData.dismissedJobs as string[])
+            : [];
+
+          if (cfgRes.data) {
+            if (Array.isArray(cfgRes.data.exam_dates) && cfgRes.data.exam_dates.length > 0) {
+              resolvedExams = cfgRes.data.exam_dates as ExamDateEntry[];
+              setExamDates(resolvedExams);
+            }
+            if (Array.isArray(cfgRes.data.ats_watch_list) && cfgRes.data.ats_watch_list.length > 0) {
+              setAtsWatchlist(cfgRes.data.ats_watch_list as ATSWatchTarget[]);
+            }
+            if (Array.isArray(cfgRes.data.dismissed_resources)) {
+              dismissedResList = cfgRes.data.dismissed_resources as string[];
+            }
+            if (Array.isArray(cfgRes.data.dismissed_jobs)) {
+              dismissedJobList = cfgRes.data.dismissed_jobs as string[];
+            }
           } else {
-            await supabase.from("resources").upsert(INITIAL_RESOURCES);
-            setResources(INITIAL_RESOURCES);
+            await supabase.from("user_settings").upsert({
+              id: "default",
+              exam_dates: INITIAL_EXAM_DATES,
+              ats_watch_list: INITIAL_ATS_WATCHLIST,
+              dismissed_resources: dismissedResList,
+              dismissed_jobs: dismissedJobList,
+            });
           }
+
+          setDismissedResources(dismissedResList);
+          setDismissedJobs(dismissedJobList);
+          const dismissedResSet = new Set(dismissedResList);
+          const dismissedJobSet = new Set(dismissedJobList);
+
+          // Migrate old default seed `res-1..res-29` (non-custom) to full grouped `bm-*` library
+          const dbResources = (rRes.data || []) as ResourceItem[];
+          const legacySeedIds = dbResources
+            .filter((r) => !r.is_custom && /^res-\d+$/.test(r.id))
+            .map((r) => r.id);
+          if (legacySeedIds.length > 0) {
+            await supabase.from("resources").delete().in("id", legacySeedIds);
+          }
+          const customOrModern = dbResources.filter(
+            (r) => !( !r.is_custom && /^res-\d+$/.test(r.id) ) && !dismissedResSet.has(r.id)
+          );
+          const presentResIds = new Set(customOrModern.map((r) => r.id));
+          const missingBookmarks = INITIAL_RESOURCES.filter(
+            (r) => !presentResIds.has(r.id) && !dismissedResSet.has(r.id)
+          );
+          if (missingBookmarks.length > 0) {
+            await supabase.from("resources").upsert(missingBookmarks, { onConflict: "id" });
+          }
+          setResources([...customOrModern, ...missingBookmarks]);
 
           if (aRes.data && aRes.data.length > 0) {
             setApplications(aRes.data as ApplicationItem[]);
@@ -460,36 +543,30 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           }
 
           setStudyLogs((sRes.data || []) as StudyLog[]);
-          setJobFeed(((jRes.data || []) as JobFeedItem[]).map(hydrateJobFeedItem));
+          const loadedFeed = ((jRes.data || []) as JobFeedItem[])
+            .map(hydrateJobFeedItem)
+            .filter((j) => !dismissedJobSet.has(getJobDismissKey(j)) && !dismissedJobSet.has(j.id));
+          setJobFeed(sortJobsVerifiedFirst(loadedFeed));
 
-          let resolvedExams = INITIAL_EXAM_DATES;
-          if (cfgRes.data) {
-            if (Array.isArray(cfgRes.data.exam_dates) && cfgRes.data.exam_dates.length > 0) {
-              resolvedExams = cfgRes.data.exam_dates as ExamDateEntry[];
-              setExamDates(resolvedExams);
-            }
-            if (Array.isArray(cfgRes.data.ats_watch_list) && cfgRes.data.ats_watch_list.length > 0) {
-              setAtsWatchlist(cfgRes.data.ats_watch_list as ATSWatchTarget[]);
-            }
-          } else {
-            await supabase.from("user_settings").upsert({
-              id: "default",
-              exam_dates: INITIAL_EXAM_DATES,
-              ats_watch_list: INITIAL_ATS_WATCHLIST,
-            });
-          }
-
+          // Prune stale uncompleted tasks linked to removed/pre-expansion IDs
           const existingDaily = (dRes.data || []) as DailyTask[];
-          const todaysTasks = existingDaily.filter((t) => t.scheduled_date === today);
-          if (todaysTasks.length === 0) {
+          const staleIds = existingDaily
+            .filter((t) => !t.done && t.linked_item_id && !isValidCurriculumItem(t.linked_item_id))
+            .map((t) => t.id);
+          if (staleIds.length > 0) {
+            await supabase.from("daily_tasks").delete().in("id", staleIds);
+          }
+          const cleanDaily = existingDaily.filter((t) => !staleIds.includes(t.id));
+          const todaysValid = cleanDaily.filter((t) => t.scheduled_date === today);
+          if (todaysValid.length === 0) {
             const cap = getDayCapacity(resolvedExams, 0, today);
             const generated = generateMicroTasksForToday(pMap, [], cap, today);
             if (generated.length > 0) {
               await supabase.from("daily_tasks").upsert(generated);
             }
-            setDailyTasks([...existingDaily, ...generated]);
+            setDailyTasks([...cleanDaily, ...generated]);
           } else {
-            setDailyTasks(existingDaily);
+            setDailyTasks(cleanDaily);
           }
         } catch {
           if (localData.progressMap) setProgressMap(localData.progressMap as Record<string, ItemProgress>);
@@ -499,27 +576,48 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
         const pMap = (localData.progressMap as Record<string, ItemProgress>) || {};
         const storedDaily = (localData.dailyTasks as DailyTask[]) || [];
         const storedExams = (localData.examDates as ExamDateEntry[]) || INITIAL_EXAM_DATES;
+        const storedDismissedRes = (localData.dismissedResources as string[]) || [];
+        const storedDismissedJobs = (localData.dismissedJobs as string[]) || [];
+        const disResSet = new Set(storedDismissedRes);
+        const disJobSet = new Set(storedDismissedJobs);
 
+        setDismissedResources(storedDismissedRes);
+        setDismissedJobs(storedDismissedJobs);
         setProgressMap(pMap);
-        if (localData.resources) setResources(localData.resources as ResourceItem[]);
+
+        const localRes = ((localData.resources as ResourceItem[]) || []).filter(
+          (r) => !(!r.is_custom && /^res-\d+$/.test(r.id)) && !disResSet.has(r.id)
+        );
+        const localResIds = new Set(localRes.map((r) => r.id));
+        const missingLocalBm = INITIAL_RESOURCES.filter(
+          (r) => !localResIds.has(r.id) && !disResSet.has(r.id)
+        );
+        setResources([...localRes, ...missingLocalBm]);
+
         if (localData.applications) setApplications(localData.applications as ApplicationItem[]);
         if (localData.studyLogs) setStudyLogs(localData.studyLogs as StudyLog[]);
         if (localData.jobFeed) {
-          setJobFeed(((localData.jobFeed as JobFeedItem[]) || []).map(hydrateJobFeedItem));
+          const loadedLocalFeed = ((localData.jobFeed as JobFeedItem[]) || [])
+            .map(hydrateJobFeedItem)
+            .filter((j) => !disJobSet.has(getJobDismissKey(j)) && !disJobSet.has(j.id));
+          setJobFeed(sortJobsVerifiedFirst(loadedLocalFeed));
         }
         setExamDates(storedExams);
         if (localData.atsWatchlist) setAtsWatchlist(localData.atsWatchlist as ATSWatchTarget[]);
 
-        const todaysTasks = storedDaily.filter((t) => t.scheduled_date === today);
+        const cleanLocalDaily = storedDaily.filter(
+          (t) => t.done || isValidCurriculumItem(t.linked_item_id)
+        );
+        const todaysTasks = cleanLocalDaily.filter((t) => t.scheduled_date === today);
         if (todaysTasks.length === 0) {
           const cap = getDayCapacity(storedExams, 0, today);
           const generated = generateMicroTasksForToday(pMap, [], cap, today);
           setDailyTasks([
-            ...storedDaily.filter((t) => t.scheduled_date >= addDaysISO(today, -1)),
+            ...cleanLocalDaily.filter((t) => t.scheduled_date >= addDaysISO(today, -1)),
             ...generated,
           ]);
         } else {
-          setDailyTasks(storedDaily);
+          setDailyTasks(cleanLocalDaily);
         }
       }
 
@@ -685,6 +783,34 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     }
   }, [dailyTasks, dayCapacity, progressMap]);
 
+  const regenerateTodaysPlan = useCallback(async () => {
+    const today = getTodayISO();
+    // Preserve done tasks and user-created custom tasks; replace pending auto-generated tasks
+    const preservedToday = dailyTasks.filter(
+      (t) => t.scheduled_date === today && (t.done || !t.linked_item_id)
+    );
+    const removedIds = dailyTasks
+      .filter((t) => t.scheduled_date === today && !t.done && Boolean(t.linked_item_id))
+      .map((t) => t.id);
+
+    const fresh = generateMicroTasksForToday(progressMap, preservedToday, dayCapacity, today);
+    setDailyTasks((prev) => [
+      ...prev.filter((t) => t.scheduled_date !== today),
+      ...preservedToday,
+      ...fresh,
+    ]);
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      if (removedIds.length > 0) {
+        await supabase.from("daily_tasks").delete().in("id", removedIds);
+      }
+      if (fresh.length > 0) {
+        await supabase.from("daily_tasks").upsert(fresh);
+      }
+    }
+  }, [dailyTasks, dayCapacity, progressMap]);
+
   const addCustomTask = useCallback(
     async (title: string, track: DailyTask["track"], estMinutes: number) => {
       const task: DailyTask = {
@@ -717,6 +843,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     async (item: Omit<ResourceItem, "id" | "status" | "is_custom">) => {
       const created: ResourceItem = {
         ...item,
+        tier: item.tier || "A",
         id: `res_${Date.now()}`,
         status: "To Start",
         is_custom: true,
@@ -738,13 +865,26 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const deleteResource = useCallback(async (id: string) => {
-    setResources((prev) => prev.filter((r) => r.id !== id));
-    const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.from("resources").delete().eq("id", id);
-    }
-  }, []);
+  const deleteResource = useCallback(
+    async (id: string) => {
+      setResources((prev) => prev.filter((r) => r.id !== id));
+      const nextDismissed = Array.from(new Set([...dismissedResources, id]));
+      setDismissedResources(nextDismissed);
+
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.from("resources").delete().eq("id", id);
+        await supabase
+          .from("user_settings")
+          .upsert({
+            id: "default",
+            dismissed_resources: nextDismissed,
+            updated_at: new Date().toISOString(),
+          });
+      }
+    },
+    [dismissedResources]
+  );
 
   const addApplication = useCallback(async (item: Omit<ApplicationItem, "id">) => {
     const created: ApplicationItem = { ...item, id: `app_${Date.now()}` };
@@ -788,6 +928,82 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const dismissJobFeedItem = useCallback(
+    async (item: JobFeedItem) => {
+      const key = getJobDismissKey(item);
+      const nextDismissed = Array.from(new Set([...dismissedJobs, key, item.id]));
+      setDismissedJobs(nextDismissed);
+      setJobFeed((prev) => prev.filter((j) => j.id !== item.id && getJobDismissKey(j) !== key));
+
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.from("job_feed_cache").delete().eq("id", item.id);
+        await supabase
+          .from("user_settings")
+          .upsert({
+            id: "default",
+            dismissed_jobs: nextDismissed,
+            updated_at: new Date().toISOString(),
+          });
+      }
+    },
+    [dismissedJobs]
+  );
+
+  const verifyJobFeed = useCallback(async () => {
+    if (jobFeed.length === 0) return { alive: 0, removed: 0 };
+    setVerifyingJobs(true);
+    try {
+      const res = await fetch("/api/jobs/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: jobFeed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { alive: jobFeed.length, removed: 0, error: data.error || "Verification failed" };
+      }
+
+      const aliveList = sortJobsVerifiedFirst(
+        ((data.alive || []) as JobFeedItem[]).map(hydrateJobFeedItem)
+      );
+      const aliveIds = new Set(aliveList.map((j) => j.id));
+      const deadItems = jobFeed.filter((j) => !aliveIds.has(j.id));
+      setJobFeed(aliveList);
+
+      if (deadItems.length > 0) {
+        const nextDismissed = Array.from(
+          new Set([...dismissedJobs, ...deadItems.map(getJobDismissKey)])
+        );
+        setDismissedJobs(nextDismissed);
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          await supabase
+            .from("job_feed_cache")
+            .delete()
+            .in("id", deadItems.map((d) => d.id));
+          await supabase
+            .from("user_settings")
+            .upsert({
+              id: "default",
+              dismissed_jobs: nextDismissed,
+              updated_at: new Date().toISOString(),
+            });
+        }
+      }
+
+      return { alive: aliveList.length, removed: deadItems.length };
+    } catch (e) {
+      return {
+        alive: jobFeed.length,
+        removed: 0,
+        error: e instanceof Error ? e.message : "Network error",
+      };
+    } finally {
+      setVerifyingJobs(false);
+    }
+  }, [jobFeed, dismissedJobs]);
+
   const syncJobs = useCallback(async () => {
     setSyncing(true);
     try {
@@ -800,11 +1016,16 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { total: 0, error: data.error || "Sync failed" };
       }
-      const synced = ((data.items || []) as JobFeedItem[]).map(hydrateJobFeedItem);
+      const disSet = new Set(dismissedJobs);
+      const synced = ((data.items || []) as JobFeedItem[])
+        .map(hydrateJobFeedItem)
+        .filter((j) => !disSet.has(getJobDismissKey(j)) && !disSet.has(j.id));
       const existingEmailAlerts = jobFeed.filter(
-        (j) => j.source.startsWith("Gmail") || j.source === "Email Alert Paste"
+        (j) =>
+          (j.source.startsWith("Gmail") || j.source === "Email Alert Paste") &&
+          !disSet.has(getJobDismissKey(j))
       );
-      const merged = dedupeJobs([...existingEmailAlerts, ...synced]);
+      const merged = sortJobsVerifiedFirst(dedupeJobs([...existingEmailAlerts, ...synced]));
       setJobFeed(merged);
 
       const supabase = getSupabaseClient();
@@ -813,39 +1034,45 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
           .from("job_feed_cache")
           .upsert(synced.map(serializeJobFeedRow), { onConflict: "id" });
       }
-      return { total: merged.length };
+      return { total: merged.length, droppedExpired: Number(data.droppedExpired || 0) };
     } catch (e) {
       return { total: 0, error: e instanceof Error ? e.message : "Network error" };
     } finally {
       setSyncing(false);
     }
-  }, [atsWatchlist, jobFeed]);
+  }, [atsWatchlist, jobFeed, dismissedJobs]);
 
-  const ingestAlertText = useCallback(async (rawText: string, source = "Email Alert Paste") => {
-    try {
-      const res = await fetch("/api/jobs/parse", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rawText, source }),
-      });
-      const data = await res.json();
-      if (!res.ok) return { count: 0, error: data.error || "Parse failed" };
+  const ingestAlertText = useCallback(
+    async (rawText: string, source = "Email Alert Paste") => {
+      try {
+        const res = await fetch("/api/jobs/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rawText, source }),
+        });
+        const data = await res.json();
+        if (!res.ok) return { count: 0, error: data.error || "Parse failed" };
 
-      const parsed = ((data.items || []) as JobFeedItem[]).map(hydrateJobFeedItem);
-      if (parsed.length > 0) {
-        setJobFeed((prev) => dedupeJobs([...parsed, ...prev]));
-        const supabase = getSupabaseClient();
-        if (supabase) {
-          await supabase
-            .from("job_feed_cache")
-            .upsert(parsed.map(serializeJobFeedRow), { onConflict: "id" });
+        const disSet = new Set(dismissedJobs);
+        const parsed = ((data.items || []) as JobFeedItem[])
+          .map(hydrateJobFeedItem)
+          .filter((j) => !disSet.has(getJobDismissKey(j)) && !disSet.has(j.id));
+        if (parsed.length > 0) {
+          setJobFeed((prev) => sortJobsVerifiedFirst(dedupeJobs([...parsed, ...prev])));
+          const supabase = getSupabaseClient();
+          if (supabase) {
+            await supabase
+              .from("job_feed_cache")
+              .upsert(parsed.map(serializeJobFeedRow), { onConflict: "id" });
+          }
         }
+        return { count: parsed.length, droppedExpired: Number(data.droppedExpired || 0) };
+      } catch (e) {
+        return { count: 0, error: e instanceof Error ? e.message : "Parse failed" };
       }
-      return { count: parsed.length };
-    } catch (e) {
-      return { count: 0, error: e instanceof Error ? e.message : "Parse failed" };
-    }
-  }, []);
+    },
+    [dismissedJobs]
+  );
 
   const autoScheduleToday = useCallback(async () => {
     const today = getTodayISO();
@@ -935,6 +1162,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     loaded,
     dbConnected,
     syncing,
+    verifyingJobs,
     theme,
     toggleTheme,
     progressMap,
@@ -961,6 +1189,7 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     toggleDailyTask,
     deferDailyTask,
     pullNextTask,
+    regenerateTodaysPlan,
     addCustomTask,
     deleteDailyTask,
     addResource,
@@ -970,6 +1199,8 @@ export function PrepProvider({ children }: { children: React.ReactNode }) {
     updateApplicationStatus,
     deleteApplication,
     syncJobs,
+    verifyJobFeed,
+    dismissJobFeedItem,
     ingestAlertText,
     refreshCalendar,
     autoScheduleToday,

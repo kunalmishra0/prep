@@ -80,6 +80,8 @@ create table if not exists public.user_settings (
   id text primary key default 'default',
   ats_watch_list jsonb not null default '[]'::jsonb,
   exam_dates jsonb not null default '[]'::jsonb,
+  dismissed_jobs jsonb not null default '[]'::jsonb,
+  dismissed_resources jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
 

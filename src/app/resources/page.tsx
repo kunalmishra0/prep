@@ -3,27 +3,33 @@
 import React, { useMemo, useState } from "react";
 import { ExternalLink, Plus, Search, Trash2 } from "lucide-react";
 import { usePrep } from "@/context/PrepContext";
+import { RESOURCE_CATEGORIES } from "@/data/resources-data";
 import { ResourceItem } from "@/types/prep";
 import { getResourceStatusClasses } from "@/lib/statusStyles";
 
 export default function ResourcesPage() {
   const { resources, addResource, updateResourceStatus, deleteResource } = usePrep();
 
-  const [tierFilter, setTierFilter] = useState("all");
-  const [trackFilter, setTrackFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [search, setSearch] = useState("");
 
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
-  const [tier, setTier] = useState<ResourceItem["tier"]>("A");
-  const [track, setTrack] = useState<ResourceItem["track"]>("Shared");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState<string>(RESOURCE_CATEGORIES[0]);
   const [why, setWhy] = useState("");
+
+  const categories = useMemo(() => {
+    const present = Array.from(new Set(resources.map((r) => r.category)));
+    const ordered: string[] = [...RESOURCE_CATEGORIES].filter((c) => present.includes(c));
+    for (const c of present) {
+      if (!ordered.includes(c)) ordered.push(c);
+    }
+    return ordered;
+  }, [resources]);
 
   const filtered = useMemo(() => {
     return resources.filter((r) => {
-      if (tierFilter !== "all" && r.tier !== tierFilter) return false;
-      if (trackFilter !== "all" && r.track !== trackFilter) return false;
+      if (categoryFilter !== "all" && r.category !== categoryFilter) return false;
       if (
         search &&
         !`${r.title} ${r.category} ${r.why}`.toLowerCase().includes(search.toLowerCase())
@@ -32,7 +38,30 @@ export default function ResourcesPage() {
       }
       return true;
     });
-  }, [resources, tierFilter, trackFilter, search]);
+  }, [resources, categoryFilter, search]);
+
+  const grouped = useMemo(() => {
+    const groups: Array<{ category: string; items: ResourceItem[] }> = [];
+    const map = new Map<string, number>();
+    for (const item of filtered) {
+      const cat = item.category || "Workspace & Utilities";
+      if (!map.has(cat)) {
+        map.set(cat, groups.length);
+        groups.push({ category: cat, items: [] });
+      }
+      groups[map.get(cat)!].items.push(item);
+    }
+    return groups;
+  }, [filtered]);
+
+  function inferTrackFromCategory(cat: string): ResourceItem["track"] {
+    if (cat.includes("DSA")) return "DSA";
+    if (cat.includes("Python")) return "Python";
+    if (cat.includes("AI/ML")) return "AI/ML";
+    if (cat.includes("Backend") || cat.includes("Design")) return "SWE";
+    if (cat.includes("Jobs") || cat.includes("Resume")) return "Jobs";
+    return "Shared";
+  }
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -40,21 +69,23 @@ export default function ResourcesPage() {
     await addResource({
       title: title.trim(),
       url: url.trim(),
-      tier,
-      track,
-      category: category.trim() || "Reference",
+      tier: "A",
+      track: inferTrackFromCategory(category),
+      category: category.trim() || "Workspace & Utilities",
       why: why.trim(),
     });
     setTitle("");
     setUrl("");
-    setCategory("");
     setWhy("");
   }
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-[var(--border)] pb-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between border-b border-[var(--border)] pb-4">
         <h1 className="text-2xl font-semibold tracking-tight">Bookmarks &amp; Resources</h1>
+        <span className="font-mono text-xs text-[var(--text-muted)]">
+          {resources.length} saved links
+        </span>
       </div>
 
       {/* Filters */}
@@ -70,105 +101,88 @@ export default function ResourcesPage() {
           />
         </div>
         <select
-          value={tierFilter}
-          onChange={(e) => setTierFilter(e.target.value)}
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
           className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
         >
-          <option value="all">All Tiers</option>
-          <option value="S">Tier S (Core Anchors)</option>
-          <option value="A">Tier A (High ROI)</option>
-          <option value="B">Tier B (Reference)</option>
-          <option value="Pause">Paused</option>
-        </select>
-        <select
-          value={trackFilter}
-          onChange={(e) => setTrackFilter(e.target.value)}
-          className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
-        >
-          <option value="all">All Tracks</option>
-          <option value="Shared">Shared</option>
-          <option value="DSA">DSA</option>
-          <option value="Python">Python</option>
-          <option value="AI/ML">AI/ML</option>
-          <option value="SWE">SWE</option>
-          <option value="FDE">FDE</option>
-          <option value="Jobs">Jobs</option>
+          <option value="all">All Categories ({resources.length})</option>
+          {categories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
         </select>
       </div>
 
-      {/* Resource List */}
-      <div className="rounded-lg border border-[var(--border)] divide-y divide-[var(--border)]">
-        {filtered.map((res) => (
-          <div
-            key={res.id}
-            className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/60"
-          >
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    res.tier === "S"
-                      ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                      : res.tier === "A"
-                        ? "bg-[var(--bg-muted)] text-[var(--text)]"
-                        : res.tier === "B"
-                          ? "border border-[var(--border)] text-[var(--text-muted)]"
-                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                  }`}
-                >
-                  Tier {res.tier}
-                </span>
-                <a
-                  href={res.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sm font-medium hover:underline inline-flex items-center gap-1"
-                >
-                  {res.title} <ExternalLink className="w-3 h-3" />
-                </a>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {res.track} · {res.category}
-                </span>
-              </div>
-              {res.why && <p className="text-xs text-[var(--text-muted)]">{res.why}</p>}
+      {/* Grouped by Use */}
+      <div className="space-y-6">
+        {grouped.map(({ category: groupName, items }) => (
+          <section key={groupName} className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {groupName}
+              </h2>
+              <span className="font-mono text-xs text-[var(--text-muted)]">{items.length}</span>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <select
-                value={res.status}
-                onChange={(e) =>
-                  updateResourceStatus(res.id, e.target.value as ResourceItem["status"])
-                }
-                className={`rounded border px-2 py-1 text-[11px] font-medium cursor-pointer ${getResourceStatusClasses(
-                  res.status
-                )}`}
-              >
-                <option value="To Start">To Start</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => deleteResource(res.id)}
-                title="Remove"
-                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text)] cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+            <div className="rounded-lg border border-[var(--border)] divide-y divide-[var(--border)]">
+              {items.map((res) => (
+                <div
+                  key={res.id}
+                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/60"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <a
+                      href={res.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium hover:underline inline-flex items-center gap-1"
+                    >
+                      {res.title} <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                    {res.why && <p className="text-xs text-[var(--text-muted)]">{res.why}</p>}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={res.status}
+                      onChange={(e) =>
+                        updateResourceStatus(res.id, e.target.value as ResourceItem["status"])
+                      }
+                      className={`rounded border px-2 py-1 text-[11px] font-medium cursor-pointer ${getResourceStatusClasses(
+                        res.status
+                      )}`}
+                    >
+                      <option value="To Start">To Start</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Completed">Completed</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => deleteResource(res.id)}
+                      title="Remove bookmark permanently"
+                      aria-label={`Remove ${res.title}`}
+                      className="inline-flex items-center gap-1 rounded border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-muted)] hover:border-rose-700/40 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
-          </div>
+          </section>
         ))}
       </div>
 
-      {/* Add Custom Resource */}
+      {/* Add Custom Bookmark */}
       <form
         onSubmit={handleAdd}
         className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3"
       >
         <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-          Add Resource
+          Add Bookmark
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <input
             type="text"
             value={title}
@@ -185,45 +199,24 @@ export default function ResourcesPage() {
             required
             className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
           />
-          <div className="flex gap-2">
-            <select
-              value={tier}
-              onChange={(e) => setTier(e.target.value as ResourceItem["tier"])}
-              className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-xs"
-            >
-              <option value="S">Tier S</option>
-              <option value="A">Tier A</option>
-              <option value="B">Tier B</option>
-              <option value="Pause">Pause</option>
-            </select>
-            <select
-              value={track}
-              onChange={(e) => setTrack(e.target.value as ResourceItem["track"])}
-              className="flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-xs"
-            >
-              <option value="Shared">Shared</option>
-              <option value="DSA">DSA</option>
-              <option value="Python">Python</option>
-              <option value="AI/ML">AI/ML</option>
-              <option value="SWE">SWE</option>
-              <option value="FDE">FDE</option>
-              <option value="Jobs">Jobs</option>
-            </select>
-          </div>
-          <input
-            type="text"
+          <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            placeholder="Category (e.g., Docs, Repo)"
             className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
-          />
+          >
+            {RESOURCE_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="flex gap-2">
           <input
             type="text"
             value={why}
             onChange={(e) => setWhy(e.target.value)}
-            placeholder="Why this resource matters..."
+            placeholder="Notes / what it is used for..."
             className="flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
           />
           <button

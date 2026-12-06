@@ -61,6 +61,7 @@ export default function TodayPage() {
     toggleDailyTask,
     deferDailyTask,
     pullNextTask,
+    regenerateTodaysPlan,
     addCustomTask,
     deleteDailyTask,
     gradeSM2,
@@ -303,14 +304,25 @@ export default function TodayPage() {
                   {todaysTasks.reduce((a, t) => a + t.est_minutes, 0)}m planned
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={pullNextTask}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Pull Next
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={regenerateTodaysPlan}
+                  title="Rebuild uncompleted tasks from updated roadmap & schedule"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Refresh Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={pullNextTask}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Pull Next
+                </button>
+              </div>
             </div>
 
             <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-md">

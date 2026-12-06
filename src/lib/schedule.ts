@@ -19,6 +19,17 @@ export interface ScheduleProfile {
   detail: string;
 }
 
+const KNOWN_ITEM_IDS = new Set<string>([
+  ...DSA_PROBLEMS.map((p) => p.id),
+  ...PYTHON_EXERCISES.map((ex) => ex.id),
+  ...ROADMAP_TOPICS.map((t) => t.id),
+]);
+
+export function isValidCurriculumItem(itemId: string | null | undefined): boolean {
+  if (!itemId) return true; // Custom user task without linked curriculum ID
+  return KNOWN_ITEM_IDS.has(itemId);
+}
+
 export function isPrerequisitesMet(
   prerequisites: string[] | undefined,
   progressMap: Record<string, ItemProgress>

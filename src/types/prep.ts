@@ -88,7 +88,7 @@ export interface ResourceItem {
   id: string;
   title: string;
   url: string;
-  tier: "S" | "A" | "B" | "Pause";
+  tier?: "S" | "A" | "B" | "Pause";
   track: "Shared" | "DSA" | "Python" | "AI/ML" | "SWE" | "FDE" | "Jobs";
   category: string;
   why: string;
@@ -139,6 +139,7 @@ export interface JobFeedItem {
   workMode?: "India" | "Global Remote";
   roleType?: "Internship" | "Student / Grad 2028";
   unpaid?: boolean;
+  linkStatus?: "verified" | "unverified_auth";
 }
 
 export interface ExamDateEntry {

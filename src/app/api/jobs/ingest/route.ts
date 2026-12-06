@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { parseRawJobAlertText } from "@/lib/jobEligibility";
+import { verifyAndFilterJobs } from "@/lib/jobVerifier";
 import { JobFeedItem } from "@/types/prep";
 
 interface IngestEmailInput {
@@ -55,13 +56,15 @@ export async function POST(request: Request) {
       collected.push(...parseRawJobAlertText(body.rawText, body.source || "Gmail Alert"));
     }
 
+    const { alive, droppedCount } = await verifyAndFilterJobs(collected, 6);
+
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     let savedToSupabase = false;
 
-    if (supabaseUrl && supabaseKey && collected.length > 0) {
+    if (supabaseUrl && supabaseKey && alive.length > 0) {
       const sb = createClient(supabaseUrl, supabaseKey);
-      const rows = collected.map((item) => ({
+      const rows = alive.map((item) => ({
         id: item.id,
         title: item.title,
         company: item.company,
@@ -78,9 +81,10 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({
-      ingested: collected.length,
+      ingested: alive.length,
+      droppedExpired: droppedCount,
       savedToSupabase,
-      items: collected,
+      items: alive,
     });
   } catch (error) {
     return NextResponse.json(

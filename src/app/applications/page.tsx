@@ -10,7 +10,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
+  X,
 } from "lucide-react";
 import { usePrep } from "@/context/PrepContext";
 import { ApplicationItem, JobFeedItem } from "@/types/prep";
@@ -23,7 +25,10 @@ export default function ApplicationsPage() {
     applications,
     jobFeed,
     syncing,
+    verifyingJobs,
     syncJobs,
+    verifyJobFeed,
+    dismissJobFeedItem,
     ingestAlertText,
     addApplication,
     updateApplicationStatus,
@@ -40,6 +45,7 @@ export default function ApplicationsPage() {
   const [feedSourceFilter, setFeedSourceFilter] = useState("all");
   const [hideUnpaid, setHideUnpaid] = useState(true);
   const [hideDiscussions, setHideDiscussions] = useState(true);
+  const [onlyVerifiedLinks, setOnlyVerifiedLinks] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
   // Portal & Gmail Alert parser state
@@ -69,6 +75,7 @@ export default function ApplicationsPage() {
     return jobFeed.filter((item) => {
       if (hideUnpaid && (item.unpaid || item.tags.includes("Unpaid"))) return false;
       if (hideDiscussions && item.tags.includes("Discussion")) return false;
+      if (onlyVerifiedLinks && item.linkStatus === "unverified_auth") return false;
       if (feedSourceFilter !== "all" && item.source !== feedSourceFilter) return false;
       if (feedModeFilter !== "all" && item.workMode !== feedModeFilter) return false;
       if (feedTrackFilter !== "all" && !item.tags.includes(feedTrackFilter)) return false;
@@ -86,6 +93,7 @@ export default function ApplicationsPage() {
     jobFeed,
     hideUnpaid,
     hideDiscussions,
+    onlyVerifiedLinks,
     feedSourceFilter,
     feedModeFilter,
     feedTrackFilter,
@@ -96,7 +104,17 @@ export default function ApplicationsPage() {
     setSyncMsg(null);
     const res = await syncJobs();
     if (res.error) setSyncMsg(res.error);
-    else setSyncMsg(`Synced ${res.total} eligible postings (India + Global Remote).`);
+    else {
+      const droppedNote = res.droppedExpired ? ` Removed ${res.droppedExpired} expired/404 links.` : "";
+      setSyncMsg(`Synced ${res.total} eligible postings.${droppedNote}`);
+    }
+  }
+
+  async function handleVerifyFeed() {
+    setSyncMsg(null);
+    const res = await verifyJobFeed();
+    if (res.error) setSyncMsg(res.error);
+    else setSyncMsg(`Verified ${res.alive} active links; removed ${res.removed} expired/404 postings.`);
   }
 
   async function handleIngestPaste(e: React.FormEvent) {
@@ -218,15 +236,26 @@ export default function ApplicationsPage() {
             <div className="text-xs font-medium">
               Sources: Internscan India, Sarthzk India, Internship Tracker, Remotive Global, Reddit India, HN, 15 Startup ATS Boards &amp; Gmail Alerts
             </div>
-            <button
-              type="button"
-              onClick={handleSync}
-              disabled={syncing}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-              {syncing ? "Syncing..." : "Sync Eligible Jobs"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleVerifyFeed}
+                disabled={verifyingJobs || syncing || jobFeed.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-muted)] disabled:opacity-50 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {verifyingJobs ? "Verifying..." : "Verify Links"}
+              </button>
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={syncing || verifyingJobs}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Syncing..." : "Sync Eligible Jobs"}
+              </button>
+            </div>
           </div>
 
           {syncMsg && (
@@ -297,6 +326,14 @@ export default function ApplicationsPage() {
               />
               <span>Hide Reddit/HN discussions</span>
             </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyVerifiedLinks}
+                onChange={(e) => setOnlyVerifiedLinks(e.target.checked)}
+              />
+              <span>Only verified open links</span>
+            </label>
             <span className="font-mono text-[11px] text-[var(--text-muted)] ml-auto">
               Showing {filteredFeed.length} roles
             </span>
@@ -328,6 +365,15 @@ export default function ApplicationsPage() {
                           {item.workMode}
                         </span>
                       )}
+                      {item.linkStatus === "unverified_auth" ? (
+                        <span className="rounded border border-amber-700/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                          Login Gate
+                        </span>
+                      ) : (
+                        <span className="rounded border border-emerald-700/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
+                          Verified
+                        </span>
+                      )}
                       <span className="rounded border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                         {item.source}
                       </span>
@@ -338,13 +384,24 @@ export default function ApplicationsPage() {
                     <p className="text-xs text-[var(--text-muted)] line-clamp-2">{item.summary}</p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleSaveFromFeed(item)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-muted)] shrink-0 cursor-pointer"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5" /> Save to Pipeline
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveFromFeed(item)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-muted)] cursor-pointer"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" /> Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dismissJobFeedItem(item)}
+                      title="Remove irrelevant posting permanently"
+                      aria-label={`Remove ${item.title}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1.5 text-xs text-[var(--text-muted)] hover:border-rose-700/40 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

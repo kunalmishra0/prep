@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ATSWatchTarget, JobFeedItem } from "@/types/prep";
 import { INITIAL_ATS_WATCHLIST } from "@/data/resources-data";
 import { dedupeJobs, evaluateKunalEligibility, inferTrackTags } from "@/lib/jobEligibility";
+import { verifyAndFilterJobs } from "@/lib/jobVerifier";
 
 function buildTags(
   baseTags: string[],
@@ -412,7 +413,8 @@ export async function POST(request: Request) {
       }
     }
 
-    const items = dedupeJobs(rawItems);
+    const deduped = dedupeJobs(rawItems);
+    const { alive: items, droppedCount } = await verifyAndFilterJobs(deduped, 8);
     const sourceCounts: Record<string, number> = {};
     for (const item of items) {
       sourceCounts[item.source] = (sourceCounts[item.source] || 0) + 1;
@@ -421,6 +423,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       syncedAt: new Date().toISOString(),
       total: items.length,
+      droppedExpired: droppedCount,
       sourceCounts,
       items,
     });

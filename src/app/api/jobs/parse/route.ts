@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseRawJobAlertText } from "@/lib/jobEligibility";
+import { verifyAndFilterJobs } from "@/lib/jobVerifier";
 
 export async function POST(request: Request) {
   try {
@@ -8,10 +9,12 @@ export async function POST(request: Request) {
     if (!rawText) {
       return NextResponse.json({ items: [], count: 0 });
     }
-    const items = parseRawJobAlertText(rawText, body.source || "Email Alert Paste");
+    const parsed = parseRawJobAlertText(rawText, body.source || "Email Alert Paste");
+    const { alive, droppedCount } = await verifyAndFilterJobs(parsed, 6);
     return NextResponse.json({
-      items,
-      count: items.length,
+      items: alive,
+      count: alive.length,
+      droppedExpired: droppedCount,
     });
   } catch (error) {
     return NextResponse.json(

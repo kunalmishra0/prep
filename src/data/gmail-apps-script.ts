@@ -5,8 +5,8 @@ export const GMAIL_APPS_SCRIPT_TEMPLATE = `/**
  * 2. Set PREP_HQ_ENDPOINT and JOB_INGEST_SECRET below (must match your Vercel / .env.local secret).
  * 3. Add a Time-driven Trigger -> run "forwardEligibleJobAlerts" every 1 hour (or 6 hours).
  */
-const PREP_HQ_ENDPOINT = "https://YOUR_VERCEL_DOMAIN.vercel.app/api/jobs/ingest";
-const JOB_INGEST_SECRET = "PASTE_YOUR_JOB_INGEST_SECRET_HERE";
+const PREP_HQ_ENDPOINT = "https://prep1-pi.vercel.app/api/jobs/ingest";
+const JOB_INGEST_SECRET = "PASTE_YOUR_JOB_INGEST_SECRET_FROM_ENV_LOCAL";
 
 // Matches alerts from LinkedIn, Unstop, Wellfound, Instahyre, Cutshort, Peerlist, Internshala, YC
 const SEARCH_QUERY =
